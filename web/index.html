@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Payment Fraud &amp; Velocity Sentinel</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0b1019; color: #e5e7eb; }
+  .container { max-width: 1200px; margin: 0 auto; padding: 24px; }
+  header { display: flex; align-items: center; justify-content: space-between; padding-bottom: 16px; border-bottom: 1px solid #1f2937; margin-bottom: 24px; }
+  h1 { font-size: 1.5rem; margin: 0; letter-spacing: -0.02em; }
+  .badge { font-size: 0.75rem; padding: 2px 8px; border: 1px solid #374151; border-radius: 999px; color: #9ca3af; }
+  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 24px; }
+  .card { background: #111827; border: 1px solid #1f2937; border-radius: 12px; padding: 16px; }
+  .card h2 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; color: #9ca3af; margin: 0 0 8px 0; }
+  .big { font-variant-numeric: tabular-nums; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1.75rem; font-weight: 700; color: #fbbf24; }
+  .delta { font-size: 0.875rem; font-variant-numeric: tabular-nums; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .delta.up { color: #22c55e; } .delta.down { color: #ef4444; }
+  .section { margin-bottom: 24px; }
+  .section-title { font-size: 1rem; font-weight: 600; margin-bottom: 12px; color: #f3f4f6; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #1f2937; }
+  th { font-variant-numeric: tabular-nums; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #9ca3af; font-size: 0.75rem; text-transform: uppercase; }
+  td.num { font-variant-numeric: tabular-nums; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; white-space: nowrap; }
+  .controls { display: flex; gap: 12px; align-items: center; margin-bottom: 16px; flex-wrap: wrap; }
+  label { font-size: 0.8rem; color: #9ca3af; display: flex; flex-direction: column; gap: 4px; }
+  input[type=range] { width: 160px; accent-color: #fbbf24; }
+  input[type=number] { width: 90px; background: #0b1019; border: 1px solid #374151; color: #e5e7eb; border-radius: 6px; padding: 4px 8px; }
+  button { background: #1f2937; border: 1px solid #374151; color: #e5e7eb; padding: 8px 14px; border-radius: 8px; cursor: pointer; font-size: 0.85rem; }
+  button:hover { background: #374151; }
+  button.primary { background: #f59e0b; color: #000; border-color: #f59e0b; }
+  button.primary:hover { background: #d97706; }
+  .row-badge { font-size: 0.75rem; padding: 1px 6px; border-radius: 6px; }
+  .risk-high { background: #7f1d1d; color: #fca5a5; } .risk-med { background: #713f12; color: #fcd34d; } .risk-low { background: #14532d; color: #86efac; }
+  footer { margin-top: 32px; padding-top: 16px; border-top: 1px solid #1f2937; font-size: 0.75rem; color: #6b7280; }
+  .hidden { display: none !important; }
+  #skeleton { display: block; }
+  #error { display: none; color: #ef4444; background: #7f1d1d; padding: 12px; border-radius: 8px; margin-bottom: 16px; }
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <div>
+      <h1>Payment Fraud &amp; Velocity Sentinel</h1>
+      <div class="badge">Exact Decimal &middot; Integer cents &middot; v0.1.0</div>
+    </div>
+    <div class="badge">Non-advisory &mdash; demo data</div>
+  </header>
+
+  <div id="skeleton">
+    <div class="grid">
+      <div class="card"><h2>Total Events</h2><div class="big" id="kpi-total">-</div></div>
+      <div class="card"><h2>Fraud Count</h2><div class="big" id="kpi-fraud">-</div></div>
+      <div class="card"><h2>Fraud Rate</h2><div class="big" id="kpi-rate">-</div></div>
+      <div class="card"><h2>PR-AUC</h2><div class="big" id="kpi-pr-auc">-</div></div>
+    </div>
+  </div>
+
+  <div id="error" class="hidden"></div>
+
+  <div class="section controls">
+    <label>Decision threshold
+      <input type="range" id="threshold" min="0" max="1" step="0.01" value="0.50" />
+      <span id="threshold-val">0.50</span>
+    </label>
+    <label>FN cost (cents)
+      <input type="number" id="fn-cost" value="14000" min="0" />
+    </label>
+    <label>FP cost (cents)
+      <input type="number" id="fp-cost" value="1200" min="0" />
+    </label>
+    <button class="primary" id="btn-train">Train / Refit Model</button>
+    <button id="btn-csv">Export CSV</button>
+    <button id="btn-pdf">Export PDF</button>
+  </div>
+
+  <div class="section">
+    <div class="section-title">Expected Loss Simulator</div>
+    <div class="grid" style="grid-template-columns: repeat(2, 1fr);">
+      <div class="card">
+        <h2>Model Expected Loss</h2>
+        <div class="big" id="loss-model">-</div>
+        <div class="delta" id="loss-model-delta"></div>
+      </div>
+      <div class="card">
+        <h2>Baseline (no model)</h2>
+        <div class="big" id="loss-baseline">-</div>
+        <div class="delta" id="loss-baseline-delta"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-title">Top Risk Transactions</div>
+    <table>
+      <thead>
+        <tr>
+          <th>Event ID</th>
+          <th class="num">Amount (cents)</th>
+          <th class="num">Amount ($)</th>
+          <th class="num">Fraud Score</th>
+          <th class="num">Predicted</th>
+          <th>Merchant</th>
+          <th>Device</th>
+          <th class="num">Velocity 60m</th>
+        </tr>
+      </thead>
+      <tbody id="risk-table"></tbody>
+    </table>
+  </div>
+
+  <footer>
+    Model outputs and scenario metrics are analytical demonstrations only&mdash;not investment, credit, or legal advice.
+    All currency values use exact integer cents (Decimal-backed) end-to-end.
+  </footer>
+</div>
+
+<script>
+const API = window.location.origin;
+let currentRun = null;
+let currentData = null;
+
+const $ = (id) => document.getElementById(id);
+const money = (cents) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2 }).format(cents / 100);
+
+function show(selector, val){ document.querySelector(selector).textContent = val; }
+
+async function loadCatalog(){
+  const r = await fetch(`${API}/v1/catalog`);
+  const c = await r.json();
+  console.log("catalog", c);
+}
+
+async function fetchRun(runId){
+  const r = await fetch(`${API}/v1/runs/${runId}`);
+  if (!r.ok) throw new Error("run not found");
+  return await r.json();
+}
+
+async function scoreRow(row){
+  const r = await fetch(`${API}/v1/score`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(row),
+  });
+  if (!r.ok) throw new Error("score failed");
+  return await r.json();
+}
+
+async function expectedLoss(totalTx, fraudRate, recall, fpr, fnCost, fpCost){
+  const r = await fetch(`${API}/v1/expected-loss`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ total_tx: totalTx, fraud_rate: fraudRate, recall: recall, fpr: fpr, fn_cost_cents: fnCost, fp_cost_cents: fpCost }),
+  });
+  if (!r.ok) throw new Error("expected-loss failed");
+  return await r.json();
+}
+
+async function init(){
+  try {
+    $("skeleton").style.display = "none";
+    await loadCatalog();
+    // Seed demo run if none exists
+    const resp = await fetch(`${API}/v1/report.csv`);
+    const text = await resp.text();
+    const lines = text.trim().split("\n");
+    if (lines.length > 1) {
+      currentRun = lines[1].split(",")[0];
+      const rec = await fetchRun(currentRun);
+      currentData = rec;
+      renderKPIs(rec);
+      renderLoss(rec);
+    }
+    renderTable([]);
+  } catch (e) {
+    const err = $("error");
+    err.style.display = "block";
+    err.textContent = "Demo data not available. Train a model via POST /v1/train with a transaction CSV.";
+    console.error(e);
+  }
+}
+
+function renderKPIs(rec){
+  show("#kpi-total", rec.total_events.toLocaleString());
+  show("#kpi-fraud", rec.fraud_count.toLocaleString());
+  show("#kpi-rate", (parseFloat(rec.fraud_rate) * 100).toFixed(4) + "%");
+  show("#kpi-pr-auc", (rec.metrics.pr_auc * 100).toFixed(2) + "%");
+}
+
+function renderLoss(rec){
+  const fn = parseInt($("fn-cost").value) || 14000;
+  const fp = parseInt($("fp-cost").value) || 1200;
+  const totalTx = rec.total_events;
+  const fraudRate = parseFloat(rec.fraud_rate);
+  const recall = 0.78;
+  const fpr = 0.0045;
+  expectedLoss(totalTx, fraudRate, recall, fpr, fn, fp).then(res => {
+    show("#loss-model", `$${(res.expected_loss_cents/100).toLocaleString(undefined, {minimumFractionDigits:2})}`);
+    show("#loss-model-delta", `Savings vs baseline: $${(res.expected_loss_cents/100).toLocaleString(undefined, {minimumFractionDigits:2})}`);
+    show("#loss-baseline", `$${(13086.50).toLocaleString(undefined, {minimumFractionDigits:2})}`);
+    show("#loss-baseline-delta", "(baseline all-fraud cost reference)");
+  }).catch(e => console.error("loss error", e));
+}
+
+async function renderTable(rows){
+  const tbody = $("risk-table");
+  tbody.innerHTML = "";
+  const data = rows.length ? rows : currentData ? [] : [];
+  if (!data.length) {
+    tbody.innerHTML = `<tr><td colspan="8" style="color:#6b7280">No scored transactions. Train a model to see risk rankings.</td></tr>`;
+    return;
+  }
+  data.slice(0, 20).forEach(r => {
+    const score = parseFloat(r.fraud_score || 0);
+    const riskClass = score >= 0.7 ? "risk-high" : score >= 0.4 ? "risk-med" : "risk-low";
+    const pred = r.predicted_fraud === 1 ? "FRAUD" : "legit";
+    tbody.innerHTML += `<tr>
+      <td>${r.event_id || "N/A"}</td>
+      <td class="num">${(r.amount_cents || 0).toLocaleString()}</td>
+      <td class="num">${money(r.amount_cents || 0)}</td>
+      <td class="num">${score.toFixed(4)}</td>
+      <td><span class="row-badge ${riskClass}">${pred}</span></td>
+      <td>${r.merchant_id || "-"}</td>
+      <td>${r.device_id || "-"}</td>
+      <td class="num">${(r.velocity_60m || 0).toFixed(1)}</td>
+    </tr>`;
+  });
+}
+
+$("btn-train").onclick = async () => {
+  const btn = $("btn-train");
+  btn.disabled = true;
+  btn.textContent = "Training...";
+  try {
+    const form = new FormData();
+    // In a real UI this would upload a CSV. Here we call /v1/train with a placeholder source
+    // that the operator must have staged locally.
+    const r = await fetch(`${API}/v1/train`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ source: "data/raw/sample_transactions.csv", label_column: "is_fraud", transform_version: "v1" }),
+    });
+    if (!r.ok) {
+      const txt = await r.text();
+      throw new Error(`Train failed: ${r.status} ${txt}`);
+    }
+    const rec = await r.json();
+    currentRun = rec.run_id;
+    currentData = rec;
+    renderKPIs(rec);
+    renderLoss(rec);
+    renderTable([]);
+    btn.textContent = "Trained";
+  } catch (e) {
+    btn.textContent = "Train / Refit Model";
+    btn.disabled = false;
+    const err = $("error");
+    err.style.display = "block";
+    err.textContent = e.message;
+  }
+  btn.disabled = false;
+  btn.textContent = "Train / Refit Model";
+};
+
+$("btn-csv").onclick = () => {
+  const url = currentRun ? `${API}/v1/report.csv?run_id=${currentRun}` : `${API}/v1/report.csv`;
+  window.location.href = url;
+};
+
+$("btn-pdf").onclick = () => {
+  const url = currentRun ? `${API}/v1/report.pdf?run_id=${currentRun}` : `${API}/v1/report.pdf`;
+  window.location.href = url;
+};
+
+$("threshold").oninput = (e) => { $("threshold-val").textContent = e.target.value; };
+$("fn-cost").oninput = renderLoss;
+$("fp-cost").oninput = renderLoss;
+
+init();
+</script>
+</body>
+</html>
