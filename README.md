@@ -17,6 +17,18 @@ flowchart LR
     API --> UI[Interactive dashboard: threshold & cost sliders]
 ```
 
+## UI / Dashboard Preview
+
+![Payment Fraud & Velocity Sentinel Dashboard](docs/assets/dashboard-preview.svg)
+
+The interactive dashboard (`web/index.html`) connects to the FastAPI service at `http://localhost:8000` and provides:
+
+- **KPI cards** with tabular-nums monospace formatting for all currency/percentage figures
+- **Decision threshold & cost sliders** with live expected-loss recomputation
+- **Top risk transactions table** with color-coded risk badges (high/med/low)
+- **CSV and PDF export** tied to the active run ID
+- **Dark/light mode support** with high-contrast institutional styling
+
 ## Financial Math Policy
 All currency values use exact `Decimal` and integer minor units (cents) end-to-end. No unrounded floating-point arithmetic is used for balances, losses, fees, or expected credit calculations.
 
